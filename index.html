@@ -67,10 +67,16 @@ canvas{width:100%;background:#fff;border-radius:6px;margin-top:10px}
     <option value="25x15">25 × 15 мм</option>
     <option value="50x50">50 × 50 мм</option>
     <option value="40x60">40 × 60 мм</option>
+    <option value="50x80r">50 × 80 мм (поворот 90°, вдоль длинной стороны)</option>
   </select>
   <label for="ftext">Текст второй строки (мелко, под номером)</label>
   <input id="ftext" type="text" placeholder="например: Склад 2">
   <label class="chk"><input id="fdate" type="checkbox"> Печатать текущую дату и время (18 дек. 11:20)</label>
+  <label for="rotdir">Направление поворота (для 50 × 80)</label>
+  <select id="rotdir">
+    <option value="90" selected>По часовой стрелке</option>
+    <option value="270">Против часовой стрелки</option>
+  </select>
   <label for="density">Плотность печати (1 светлее, 5 темнее)</label>
   <select id="density">
     <option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option>
@@ -126,14 +132,15 @@ function footerText() {
   return parts.filter(Boolean).join(' ');
 }
 function labelSize() {
-  const [w, h] = $('size').value.split('x').map(Number);
-  return { w: Math.min(HEAD_PX, Math.round(w * DPMM)), h: Math.round(h * DPMM) };
+  const v = $('size').value, rot = v.endsWith('r') ? Number($('rotdir').value) : 0;
+  const [w, h] = v.replace('r', '').split('x').map(Number);
+  return { w: Math.min(HEAD_PX, Math.round(w * DPMM)), h: Math.round(h * DPMM), rot };
 }
 
-function drawLabel(text) {
-  const { w, h } = labelSize();
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d');
+// Этикетка рисуется на холсте c размером w × h
+function drawFlat(text, c, w, h) {
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
   if (!text) return;
   const pad = Math.round(1.5 * DPMM), maxW = w - pad * 2, availH = h - pad * 2;
@@ -163,6 +170,20 @@ function drawLabel(text) {
   const img = ctx.getImageData(0, 0, w, h), d = img.data;
   for (let i = 0; i < d.length; i += 4) { const v = d[i] < 128 ? 0 : 255; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
   ctx.putImageData(img, 0, 0);
+}
+// Итоговая этикетка для печати. Для форматов с поворотом текст рисуется
+// «в альбомной» ориентации (вдоль длинной стороны) и поворачивается на 90°.
+function drawLabel(text) {
+  const { w, h, rot } = labelSize();
+  if (!rot) return drawFlat(text, cv, w, h);
+  const tmp = document.createElement('canvas');
+  drawFlat(text, tmp, h, w);
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+  if (rot === 90) { ctx.translate(w, 0); ctx.rotate(Math.PI / 2); }
+  else { ctx.translate(0, h); ctx.rotate(-Math.PI / 2); }
+  ctx.drawImage(tmp, 0, 0);
 }
 const refreshPreview = () => drawLabel(formatNumber(num.value || lastNumber));
 
@@ -276,7 +297,7 @@ for (const [id, fn] of [['btPrint', onPrint], ['btRepeat', onRepeat], ['btClear'
 $('btConnect').onclick = connect;
 
 // сохранение настроек в браузере
-for (const id of ['size', 'density', 'ltype', 'ftext', 'fdate']) {
+for (const id of ['size', 'rotdir', 'density', 'ltype', 'ftext', 'fdate']) {
   const el = $(id), key = 'nb-' + id, isChk = el.type === 'checkbox';
   try { const v = localStorage.getItem(key); if (v !== null) isChk ? (el.checked = v === '1') : (el.value = v); } catch (e) {}
   el.addEventListener(isChk ? 'change' : 'input', () => {
